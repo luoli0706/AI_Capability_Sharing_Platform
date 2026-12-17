@@ -25,8 +25,10 @@ import (
 	"strings"
 	"time"
 
+	"ascp-backend/internal/config"
 	"ascp-backend/internal/model"
 	"ascp-backend/internal/pkg/chunker"
+	"ascp-backend/internal/pkg/esamedia"
 	"ascp-backend/internal/pkg/kbcodec"
 	"ascp-backend/internal/pkg/netguard"
 	"ascp-backend/internal/repository"
@@ -165,6 +167,7 @@ type KBService interface {
 	GetDocumentContent(userID uint64, isSuperAdmin bool, kbID, docID uint64, obf bool, refDomainID uint64) (map[string]interface{}, error)
 	GetDocumentRaw(userID uint64, isSuperAdmin bool, kbID, docID uint64, obf bool, refDomainID uint64) (fileName, mimeType string, isSVG bool, data []byte, err error)
 	GetBilibiliPreview(userID uint64, isSuperAdmin bool, kbID, docID, refDomainID uint64) (*model.KBBilibiliPreview, error)
+	GetDocumentMediaURL(userID uint64, isSuperAdmin bool, kbID, docID, refDomainID uint64) (*model.KBMediaURLResponse, error)
 	ResolveExternalVideoURL(ctx context.Context, rawURL string) (string, error)
 	UpdateMarkdownContent(userID uint64, isSuperAdmin bool, kbID, docID uint64, req model.UpdateKBFileRequest) (*model.KBDocument, error)
 	ListChunks(userID uint64, isSuperAdmin bool, kbID, docID uint64, page, pageSize int, refDomainID uint64) ([]model.KBChunk, int64, error)
@@ -184,6 +187,8 @@ type KBService interface {
 	SetInteractionRepo(interactionRepo repository.KBInteractionRepository)
 	SetStorageTierService(tierSvc *StorageTierService)
 	SetFallbackStorageSecret(secret string)
+	SetESAMediaConfig(cfg config.ESAMediaConfig)
+	ReadAndDecryptFile(filePath string) ([]byte, error)
 }
 
 type kbService struct {
@@ -197,6 +202,7 @@ type kbService struct {
 	auditRepo       repository.AuditLogRepository
 	userRepo        repository.UserRepository
 	tierSvc               *StorageTierService
+	esaMedia              config.ESAMediaConfig
 	uploadDir             string
 	storageSecret         string
 	fallbackStorageSecret string
@@ -222,6 +228,24 @@ func (s *kbService) SetStorageTierService(tierSvc *StorageTierService) {
 
 func (s *kbService) SetFallbackStorageSecret(secret string) {
 	s.fallbackStorageSecret = secret
+}
+
+func (s *kbService) SetESAMediaConfig(cfg config.ESAMediaConfig) {
+	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	cfg.AuthPrivateKey = strings.TrimSpace(cfg.AuthPrivateKey)
+	cfg.AuthParamName = strings.TrimSpace(cfg.AuthParamName)
+	if cfg.AuthParamName == "" {
+		cfg.AuthParamName = "auth_key"
+	}
+	cfg.ObjectPrefix = strings.Trim(strings.TrimSpace(cfg.ObjectPrefix), "/")
+	if cfg.ObjectPrefix == "" {
+		cfg.ObjectPrefix = "media-obf"
+	}
+	s.esaMedia = cfg
+}
+
+func (s *kbService) ReadAndDecryptFile(filePath string) ([]byte, error) {
+	return s.readAndDecryptFile(filePath)
 }
 
 func NewKBService(
@@ -1057,6 +1081,54 @@ func (s *kbService) GetDocumentRaw(userID uint64, isSuperAdmin bool, kbID, docID
 		return doc.FileName, "application/octet-stream", isSVG, obfData, nil
 	}
 	return doc.FileName, mimeType, isSVG, raw, nil
+}
+
+func (s *kbService) GetDocumentMediaURL(userID uint64, isSuperAdmin bool, kbID, docID, refDomainID uint64) (*model.KBMediaURLResponse, error) {
+	if _, err := s.ensureKBViewPermission(userID, isSuperAdmin, kbID, refDomainID, docID); err != nil {
+		return nil, err
+	}
+	doc, err := s.kbRepo.FindDocumentByID(kbID, docID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, NewNotFound("document not found")
+		}
+		return nil, err
+	}
+	if doc.IsFolder {
+		return nil, NewBadRequest("cannot stream media of a folder")
+	}
+
+	ext := doc.FileExt
+	if ext == "" {
+		ext = filepath.Ext(doc.FileName)
+	}
+	if s.esaMedia.BaseURL == "" || !esamedia.IsAcceleratableImageExt(ext) {
+		return &model.KBMediaURLResponse{Mode: "fallback"}, nil
+	}
+
+	if doc.ObfMediaKey == "" {
+		if s.tierSvc != nil {
+			s.tierSvc.EnqueueObfMediaSync(doc.ID, doc.FilePath)
+		}
+		return &model.KBMediaURLResponse{Mode: "fallback"}, nil
+	}
+
+	signedURL, err := esamedia.SignTypeAURL(
+		s.esaMedia.BaseURL,
+		doc.ObfMediaKey,
+		s.esaMedia.AuthPrivateKey,
+		s.esaMedia.AuthParamName,
+		time.Now(),
+	)
+	if err != nil {
+		return &model.KBMediaURLResponse{Mode: "fallback"}, nil
+	}
+	return &model.KBMediaURLResponse{
+		Mode:       "esa_obf",
+		URL:        signedURL,
+		Obfuscated: true,
+		ExpiresIn:  1800,
+	}, nil
 }
 
 var (

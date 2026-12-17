@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"ascp-backend/internal/model"
+	"ascp-backend/internal/pkg/esamedia"
 	"ascp-backend/internal/pkg/kbcodec"
 	"ascp-backend/internal/pkg/netguard"
 
@@ -437,6 +438,17 @@ func (m *mockFileKBRepo) UpdateStorageSyncState(docID uint64, tier, ossKey strin
 	return nil
 }
 
+func (m *mockFileKBRepo) UpdateObfMediaKey(docID uint64, obfMediaKey string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.docs[docID]
+	if !ok || d.DeletedAt.Valid {
+		return gorm.ErrRecordNotFound
+	}
+	d.ObfMediaKey = obfMediaKey
+	return nil
+}
+
 func (m *mockFileKBRepo) TouchLastAccessed(docID uint64, accessedAt time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -460,6 +472,23 @@ func (m *mockFileKBRepo) ListUnsyncedLocalDocs(limit int) ([]model.KBDocument, e
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *mockFileKBRepo) ListImageDocsMissingObfMedia(limit int) ([]model.KBDocument, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []model.KBDocument
+	for _, d := range m.docs {
+		if !d.DeletedAt.Valid && !d.IsFolder && d.FilePath != "" &&
+			d.ObfMediaKey == "" && esamedia.IsAcceleratableImageExt(d.FileExt) {
+			out = append(out, *d)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}

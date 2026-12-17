@@ -49,6 +49,10 @@ services:
       OSS_ENDPOINT: ${OSS_ENDPOINT:-oss-cn-shanghai-internal.aliyuncs.com}
       OSS_LOCAL_RETENTION_HOURS: ${OSS_LOCAL_RETENTION_HOURS:-48}
       OSS_LOCAL_MAX_MB: ${OSS_LOCAL_MAX_MB:-8192}
+      ESA_MEDIA_BASE_URL: ${ESA_MEDIA_BASE_URL:-}
+      ESA_URL_AUTH_KEY: ${ESA_URL_AUTH_KEY:-}
+      ESA_URL_AUTH_PARAM: ${ESA_URL_AUTH_PARAM:-auth_key}
+      ESA_MEDIA_OBJECT_PREFIX: ${ESA_MEDIA_OBJECT_PREFIX:-media-obf}
       SEVENO_BIN_PATH: /app/releases/seventhcv-7o-linux
       SEVENO_RELEASE_DIR: /app/releases
     volumes:

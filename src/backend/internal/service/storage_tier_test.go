@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"ascp-backend/internal/config"
 	"ascp-backend/internal/model"
 	"ascp-backend/internal/pkg/kbcodec"
 
@@ -37,6 +38,17 @@ func (m *mockObjectStore) PutFile(ctx context.Context, objectKey, localPath stri
 	}
 	data, err := os.ReadFile(localPath)
 	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.objects[objectKey] = append([]byte(nil), data...)
+	m.mu.Unlock()
+	m.putCnt.Add(1)
+	return nil
+}
+
+func (m *mockObjectStore) PutBytes(ctx context.Context, objectKey string, data []byte, _ string) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -334,4 +346,88 @@ func TestStorageTier_WatermarkLRUEviction(t *testing.T) {
 		t.Fatalf("expected d2 local file kept: %v", err)
 	}
 	_ = d1
+}
+
+func TestStorageTier_ObfMediaSyncAndSignedURL(t *testing.T) {
+	kbSvc, kbRepo, ossStore, tierSvc, uploadDir := setupTierTestKBService(t)
+	tierSvc.ConfigureObfMediaSync("media-obf", kbSvc.ReadAndDecryptFile)
+
+	// Write an encrypted PNG file to disk and insert DB record
+	imgBytes := []byte("\x89PNG\r\n\x1a\nfake-png-payload-for-esa-test")
+	filePath := filepath.Join(uploadDir, "kb_5", "sample.png")
+	if err := os.MkdirAll(filepath.Dir(filePath), 0755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+	if err := kbSvc.encryptAndWriteFile(filePath, imgBytes); err != nil {
+		t.Fatalf("encryptAndWriteFile failed: %v", err)
+	}
+	doc := &model.KBDocument{
+		KBAssetID:   5,
+		FileName:    "sample.png",
+		FileExt:     ".png",
+		FileSize:    uint64(len(imgBytes)),
+		FilePath:    filePath,
+		FileHash:    "0123456789abcdefdeadbeef",
+		ParseStatus: "ready",
+		StorageTier: model.StorageTierLocal,
+		UploaderID:  1,
+	}
+	if err := kbRepo.CreateDocument(doc); err != nil {
+		t.Fatalf("CreateDocument failed: %v", err)
+	}
+
+	// Before ESA config, GetDocumentMediaURL returns fallback
+	res, err := kbSvc.GetDocumentMediaURL(1, true, 5, doc.ID, 0)
+	if err != nil {
+		t.Fatalf("GetDocumentMediaURL failed: %v", err)
+	}
+	if res.Mode != "fallback" {
+		t.Fatalf("expected fallback when ESA disabled, got %q", res.Mode)
+	}
+
+	// Enable ESA media config
+	kbSvc.SetESAMediaConfig(config.ESAMediaConfig{
+		BaseURL:        "https://img.7thcv.cn",
+		AuthPrivateKey: "test-esa-secret",
+		AuthParamName:  "auth_key",
+		ObjectPrefix:   "media-obf",
+	})
+
+	// Run sync pass -> uploads encrypted original AND obfuscated .bin copy
+	tierSvc.RunSyncAndEvictOnce(context.Background())
+
+	updated, err := kbRepo.FindDocumentByID(5, doc.ID)
+	if err != nil {
+		t.Fatalf("FindDocumentByID failed: %v", err)
+	}
+	wantKey := fmt.Sprintf("media-obf/5/%d_0123456789abcdef.bin", doc.ID)
+	if updated.ObfMediaKey != wantKey {
+		t.Fatalf("expected obf_media_key %q, got %q", wantKey, updated.ObfMediaKey)
+	}
+
+	ossStore.mu.Lock()
+	storedObf, ok := ossStore.objects[wantKey]
+	ossStore.mu.Unlock()
+	if !ok {
+		t.Fatalf("expected obfuscated object %q in OSS", wantKey)
+	}
+	recovered, err := kbcodec.DeobfuscateTransport(storedObf)
+	if err != nil {
+		t.Fatalf("DeobfuscateTransport failed: %v", err)
+	}
+	if string(recovered) != string(imgBytes) {
+		t.Fatalf("deobfuscated bytes mismatch: got %q, want %q", recovered, imgBytes)
+	}
+
+	// Now GetDocumentMediaURL returns esa_obf with signed auth_key
+	res, err = kbSvc.GetDocumentMediaURL(1, true, 5, doc.ID, 0)
+	if err != nil {
+		t.Fatalf("GetDocumentMediaURL failed: %v", err)
+	}
+	if res.Mode != "esa_obf" || !res.Obfuscated || res.URL == "" {
+		t.Fatalf("unexpected GetDocumentMediaURL response: %+v", res)
+	}
+	if wantPrefix := "https://img.7thcv.cn/" + wantKey + "?auth_key="; len(res.URL) <= len(wantPrefix) || res.URL[:len(wantPrefix)] != wantPrefix {
+		t.Fatalf("unexpected signed URL %q", res.URL)
+	}
 }

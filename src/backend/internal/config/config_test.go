@@ -32,6 +32,7 @@ storage:
 		"MYSQL_USER", "MYSQL_PASSWORD", "MYSQL_HOST", "MYSQL_PORT", "MYSQL_DATABASE", "JWT_SECRET",
 		"SERVER_MODE", "STORAGE_SECRET", "Aliyun_User_AK", "Aliyun_User_SK", "ALIYUN_DM_ENDPOINT", "ALIYUN_DM_ACCOUNT_NAME", "CORS_ALLOWED_ORIGINS",
 		"OSS_AK", "OSS_SK", "OSS_BUCKET", "OSS_ENDPOINT", "OSS_LOCAL_RETENTION_HOURS", "OSS_LOCAL_MAX_MB",
+		"ESA_MEDIA_BASE_URL", "ESA_URL_AUTH_KEY", "ESA_URL_AUTH_PARAM", "ESA_MEDIA_OBJECT_PREFIX",
 	} {
 		t.Setenv(k, "")
 	}
@@ -44,6 +45,9 @@ storage:
 	}
 	if cfg.OSS.Bucket != "ascp-7thcv-sh" || cfg.OSS.Endpoint != "oss-cn-shanghai-internal.aliyuncs.com" || cfg.OSS.RetentionHours != 48 || cfg.OSS.MaxLocalMB != 8192 {
 		t.Fatalf("unexpected default OSS config: %+v", cfg.OSS)
+	}
+	if cfg.ESAMedia.BaseURL != "" || cfg.ESAMedia.AuthPrivateKey != "" || cfg.ESAMedia.AuthParamName != "auth_key" || cfg.ESAMedia.ObjectPrefix != "media-obf" {
+		t.Fatalf("unexpected default ESAMedia config: %+v", cfg.ESAMedia)
 	}
 	wantYAML := "yaml_user:yaml_pass@tcp(127.0.0.1:3306)/yaml_db?charset=utf8mb4&parseTime=True&loc=Local"
 	if cfg.Database.DSN != wantYAML {
@@ -86,6 +90,10 @@ JWT_SECRET=dotenv-jwt-secret
 	t.Setenv("Aliyun_User_AK", "test-ak")
 	t.Setenv("Aliyun_User_SK", "test-sk")
 	t.Setenv("CORS_ALLOWED_ORIGINS", "https://a.example.com, https://b.example.com")
+	t.Setenv("ESA_MEDIA_BASE_URL", "https://img.7thcv.cn/")
+	t.Setenv("ESA_URL_AUTH_KEY", "esa-secret-key")
+	t.Setenv("ESA_URL_AUTH_PARAM", "sign_key")
+	t.Setenv("ESA_MEDIA_OBJECT_PREFIX", "/custom-obf/")
 	cfg, err = loadFrom(yamlPath, dotEnvPath)
 	if err != nil {
 		t.Fatalf("loadFrom env override failed: %v", err)
@@ -105,5 +113,11 @@ JWT_SECRET=dotenv-jwt-secret
 	}
 	if len(cfg.CORS.AllowedOrigins) != 2 || cfg.CORS.AllowedOrigins[0] != "https://a.example.com" || cfg.CORS.AllowedOrigins[1] != "https://b.example.com" {
 		t.Fatalf("unexpected CORS allowed origins: %+v", cfg.CORS.AllowedOrigins)
+	}
+	if cfg.ESAMedia.BaseURL != "https://img.7thcv.cn" ||
+		cfg.ESAMedia.AuthPrivateKey != "esa-secret-key" ||
+		cfg.ESAMedia.AuthParamName != "sign_key" ||
+		cfg.ESAMedia.ObjectPrefix != "custom-obf" {
+		t.Fatalf("unexpected ESAMedia env override: %+v", cfg.ESAMedia)
 	}
 }

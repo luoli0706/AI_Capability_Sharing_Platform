@@ -115,6 +115,7 @@ func main() {
 	assetSvc := service.NewAssetService(assetRepo, domainRepo, govRepo, orgRepo, cfg.Storage.UploadDir)
 	kbSvc := service.NewKBService(kbRepo, assetRepo, domainRepo, govRepo, orgRepo, cfg.Storage.UploadDir, storageSecret)
 	kbSvc.SetFallbackStorageSecret(cfg.JWT.Secret)
+	kbSvc.SetESAMediaConfig(cfg.ESAMedia)
 	if encryptedCount, err := kbSvc.EncryptExistingPlainFiles(context.Background()); err != nil {
 		logger.Warn("failed to encrypt existing plain KB files at rest", zap.Error(err))
 	} else if encryptedCount > 0 {
@@ -141,6 +142,13 @@ func main() {
 				cfg.OSS.MaxLocalMB,
 				logger,
 			)
+			if cfg.ESAMedia.BaseURL != "" {
+				tierSvc.ConfigureObfMediaSync(cfg.ESAMedia.ObjectPrefix, kbSvc.ReadAndDecryptFile)
+				logger.Info("ESA obfuscated media sync enabled",
+					zap.String("base_url", cfg.ESAMedia.BaseURL),
+					zap.String("object_prefix", cfg.ESAMedia.ObjectPrefix),
+				)
+			}
 			kbSvc.SetStorageTierService(tierSvc)
 			tierSvc.Start(tierCtx)
 			logger.Info("ECS <-> OSS tiered storage service started",
@@ -334,6 +342,7 @@ func main() {
 	protected.GET("/kb/:id/documents/:docId/meta", kbHandler.GetDocumentMeta)
 	protected.GET("/kb/:id/documents/:docId/content", kbHandler.GetDocumentContent)
 	protected.GET("/kb/:id/documents/:docId/raw", kbHandler.GetDocumentRaw)
+	protected.GET("/kb/:id/documents/:docId/media-url", kbHandler.GetDocumentMediaURL)
 	protected.GET("/kb/:id/documents/:docId/bilibili", kbHandler.GetBilibiliPreview)
 	protected.PUT("/kb/:id/documents/:docId/content", kbHandler.UpdateDocumentContent)
 	protected.GET("/kb/:id/documents/:docId/chunks", kbHandler.ListChunks)

@@ -5,10 +5,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"ascp-backend/internal/model"
+	"ascp-backend/internal/pkg/esamedia"
+	"ascp-backend/internal/pkg/kbcodec"
 	"ascp-backend/internal/pkg/ossstore"
 	"ascp-backend/internal/repository"
 
@@ -50,6 +54,9 @@ type StorageTierService struct {
 	touchMu     sync.Mutex
 	lastTouched map[string]time.Time
 
+	obfMediaPrefix string
+	readPlainFn    func(filePath string) ([]byte, error)
+
 	nowFunc func() time.Time
 }
 
@@ -83,6 +90,80 @@ func NewStorageTierService(
 		lastTouched:    make(map[string]time.Time),
 		nowFunc:        time.Now,
 	}
+}
+
+// ConfigureObfMediaSync enables dual-writing transport-obfuscated image bytes to OSS for ESA acceleration.
+func (s *StorageTierService) ConfigureObfMediaSync(prefix string, readPlainFn func(filePath string) ([]byte, error)) {
+	if s == nil {
+		return
+	}
+	clean := strings.Trim(strings.TrimSpace(prefix), "/")
+	if clean == "" {
+		clean = "media-obf"
+	}
+	s.obfMediaPrefix = clean
+	s.readPlainFn = readPlainFn
+}
+
+// EnqueueObfMediaSync enqueues a document for async obfuscated media sync without blocking callers.
+func (s *StorageTierService) EnqueueObfMediaSync(docID uint64, filePath string) {
+	if s == nil || docID == 0 || filePath == "" {
+		return
+	}
+	s.pendingMu.Lock()
+	if _, exists := s.pendingSet[docID]; exists {
+		s.pendingMu.Unlock()
+		return
+	}
+	select {
+	case s.syncQueue <- syncJob{docID: docID, filePath: filePath}:
+		s.pendingSet[docID] = struct{}{}
+	default:
+	}
+	s.pendingMu.Unlock()
+}
+
+// SyncObfMediaForDoc decrypts an image document, applies transport obfuscation, uploads it to OSS under
+// obfMediaPrefix/<kb_asset_id>/<doc_id>_<hash>.bin, and persists obf_media_key.
+func (s *StorageTierService) SyncObfMediaForDoc(ctx context.Context, doc *model.KBDocument) (string, error) {
+	if s == nil || s.ossStore == nil || s.obfMediaPrefix == "" || s.readPlainFn == nil || doc == nil || doc.IsFolder {
+		return "", nil
+	}
+	if !esamedia.IsAcceleratableImageExt(doc.FileExt) {
+		return "", nil
+	}
+	if doc.ObfMediaKey != "" {
+		return doc.ObfMediaKey, nil
+	}
+
+	sfKey := "obf:" + strconv.FormatUint(doc.ID, 10)
+	res, err, _ := s.sfGroup.Do(sfKey, func() (interface{}, error) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		plain, err := s.readPlainFn(doc.FilePath)
+		if err != nil {
+			return "", err
+		}
+		obfBytes, err := kbcodec.ObfuscateTransport(plain)
+		if err != nil {
+			return "", err
+		}
+		key := esamedia.BuildObfMediaObjectKey(s.obfMediaPrefix, doc.KBAssetID, doc.ID, doc.FileHash)
+		if err := s.ossStore.PutBytes(ctx, key, obfBytes, "application/octet-stream"); err != nil {
+			return "", err
+		}
+		if err := s.kbRepo.UpdateObfMediaKey(doc.ID, key); err != nil {
+			return "", err
+		}
+		doc.ObfMediaKey = key
+		return key, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	keyStr, _ := res.(string)
+	return keyStr, nil
 }
 
 // MarkLocalAndEnqueueSync marks a document as local and enqueues it for async upload to OSS.
@@ -203,7 +284,16 @@ func (s *StorageTierService) syncDoc(ctx context.Context, doc *model.KBDocument)
 		t := now
 		lastAccessed = &t
 	}
-	return s.kbRepo.UpdateStorageSyncState(doc.ID, model.StorageTierSynced, ossKey, &now, lastAccessed)
+	if err := s.kbRepo.UpdateStorageSyncState(doc.ID, model.StorageTierSynced, ossKey, &now, lastAccessed); err != nil {
+		return err
+	}
+	if _, obfErr := s.SyncObfMediaForDoc(ctx, doc); obfErr != nil {
+		s.logger.Warn("failed to sync obfuscated media copy to OSS",
+			zap.Uint64("doc_id", doc.ID),
+			zap.Error(obfErr),
+		)
+	}
+	return nil
 }
 
 func (s *StorageTierService) evictDoc(doc model.KBDocument, cutoff *time.Time) bool {
@@ -246,6 +336,26 @@ func (s *StorageTierService) RunSyncAndEvictOnce(ctx context.Context) {
 					zap.Uint64("doc_id", unsynced[i].ID),
 					zap.Error(err),
 				)
+			}
+		}
+	}
+
+	// 1b. Backfill obfuscated media copies for existing images missing obf_media_key
+	if s.obfMediaPrefix != "" && s.readPlainFn != nil {
+		missingObf, listErr := s.kbRepo.ListImageDocsMissingObfMedia(scanBatchLimit)
+		if listErr != nil {
+			s.logger.Warn("failed to list image docs missing obf_media_key", zap.Error(listErr))
+		} else {
+			for i := range missingObf {
+				if ctx.Err() != nil {
+					return
+				}
+				if _, obfErr := s.SyncObfMediaForDoc(ctx, &missingObf[i]); obfErr != nil {
+					s.logger.Warn("failed to backfill obfuscated media copy to OSS",
+						zap.Uint64("doc_id", missingObf[i].ID),
+						zap.Error(obfErr),
+					)
+				}
 			}
 		}
 	}
@@ -319,11 +429,22 @@ func (s *StorageTierService) Start(ctx context.Context) {
 				if err != nil || doc == nil {
 					continue
 				}
-				if err := s.syncDoc(ctx, doc); err != nil {
-					s.logger.Warn("async OSS sync failed",
-						zap.Uint64("doc_id", job.docID),
-						zap.Error(err),
-					)
+				if doc.StorageTier == model.StorageTierLocal || doc.StorageTier == "" {
+					if err := s.syncDoc(ctx, doc); err != nil {
+						s.logger.Warn("async OSS sync failed",
+							zap.Uint64("doc_id", job.docID),
+							zap.Error(err),
+						)
+					}
+					continue
+				}
+				if doc.ObfMediaKey == "" && esamedia.IsAcceleratableImageExt(doc.FileExt) {
+					if _, obfErr := s.SyncObfMediaForDoc(ctx, doc); obfErr != nil {
+						s.logger.Warn("async obfuscated media sync failed",
+							zap.Uint64("doc_id", job.docID),
+							zap.Error(obfErr),
+						)
+					}
 				}
 			}
 		}

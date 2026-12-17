@@ -255,6 +255,26 @@ func (h *KBHandler) GetDocumentRaw(c echo.Context) error {
 	return c.Blob(http.StatusOK, mimeType, data)
 }
 
+func (h *KBHandler) GetDocumentMediaURL(c echo.Context) error {
+	kbID, ok := parseUintParam(c, "id")
+	if !ok {
+		return nil
+	}
+	docID, ok := parseUintParam(c, "docId")
+	if !ok {
+		return nil
+	}
+
+	userID := middleware.GetUserID(c)
+	isSuperAdmin := middleware.HasRole(c, model.RoleSuperAdmin)
+	refDomainID := parseOptionalUintQuery(c, "ref_domain_id")
+	res, err := h.kbSvc.GetDocumentMediaURL(userID, isSuperAdmin, kbID, docID, refDomainID)
+	if err != nil {
+		return service.HandleError(c, err)
+	}
+	return response.Success(c, res)
+}
+
 func (h *KBHandler) GetBilibiliPreview(c echo.Context) error {
 	kbID, ok := parseUintParam(c, "id")
 	if !ok {

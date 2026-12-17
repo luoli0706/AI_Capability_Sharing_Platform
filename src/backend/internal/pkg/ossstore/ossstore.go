@@ -1,6 +1,7 @@
 package ossstore
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 // ObjectStore abstracts object storage operations for tiered KB storage.
 type ObjectStore interface {
 	PutFile(ctx context.Context, objectKey, localPath string) error
+	PutBytes(ctx context.Context, objectKey string, data []byte, contentType string) error
 	GetToFile(ctx context.Context, objectKey, localPath string) error
 	DeleteObject(ctx context.Context, objectKey string) error
 }
@@ -82,6 +84,20 @@ func (s *AliyunOSSStore) PutFile(ctx context.Context, objectKey, localPath strin
 		return err
 	}
 	return s.bucket.PutObjectFromFile(objectKey, localPath)
+}
+
+// PutBytes uploads raw bytes to OSS under objectKey with Content-Type and immutable Cache-Control.
+func (s *AliyunOSSStore) PutBytes(ctx context.Context, objectKey string, data []byte, contentType string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	opts := []oss.Option{
+		oss.CacheControl("public, max-age=31536000, immutable"),
+	}
+	if strings.TrimSpace(contentType) != "" {
+		opts = append(opts, oss.ContentType(contentType))
+	}
+	return s.bucket.PutObject(objectKey, bytes.NewReader(data), opts...)
 }
 
 // GetToFile downloads objectKey to a temporary file and atomically renames it to localPath.

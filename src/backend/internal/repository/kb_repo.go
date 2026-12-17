@@ -39,8 +39,10 @@ type KBRepository interface {
 	SearchChunks(kbAssetID uint64, query string, topK int) ([]model.KBSearchHit, error)
 	FindDocumentByFilePath(filePath string) (*model.KBDocument, error)
 	UpdateStorageSyncState(docID uint64, tier, ossKey string, syncedAt, lastAccessedAt *time.Time) error
+	UpdateObfMediaKey(docID uint64, obfMediaKey string) error
 	TouchLastAccessed(docID uint64, accessedAt time.Time) error
 	ListUnsyncedLocalDocs(limit int) ([]model.KBDocument, error)
+	ListImageDocsMissingObfMedia(limit int) ([]model.KBDocument, error)
 	ListEvictableSyncedDocs(cutoff time.Time, limit int) ([]model.KBDocument, error)
 	ListLRUSyncedDocs(limit int) ([]model.KBDocument, error)
 	TryMarkOSSOnly(docID uint64, cutoff *time.Time) (bool, error)
@@ -605,6 +607,10 @@ func (r *kbRepository) UpdateStorageSyncState(docID uint64, tier, ossKey string,
 	return r.db.Model(&model.KBDocument{}).Where("id = ?", docID).Updates(updates).Error
 }
 
+func (r *kbRepository) UpdateObfMediaKey(docID uint64, obfMediaKey string) error {
+	return r.db.Model(&model.KBDocument{}).Where("id = ?", docID).Update("obf_media_key", obfMediaKey).Error
+}
+
 func (r *kbRepository) TouchLastAccessed(docID uint64, accessedAt time.Time) error {
 	return r.db.Model(&model.KBDocument{}).Where("id = ?", docID).Update("last_accessed_at", accessedAt).Error
 }
@@ -612,6 +618,25 @@ func (r *kbRepository) TouchLastAccessed(docID uint64, accessedAt time.Time) err
 func (r *kbRepository) ListUnsyncedLocalDocs(limit int) ([]model.KBDocument, error) {
 	tx := r.db.Where("is_folder = ? AND file_path <> '' AND (storage_tier = ? OR storage_tier = '')", false, model.StorageTierLocal).
 		Order("id ASC")
+	if limit > 0 {
+		tx = tx.Limit(limit)
+	}
+	var docs []model.KBDocument
+	if err := tx.Find(&docs).Error; err != nil {
+		return nil, err
+	}
+	if docs == nil {
+		docs = []model.KBDocument{}
+	}
+	return docs, nil
+}
+
+func (r *kbRepository) ListImageDocsMissingObfMedia(limit int) ([]model.KBDocument, error) {
+	tx := r.db.Where(
+		"is_folder = ? AND file_path <> '' AND obf_media_key = '' AND LOWER(file_ext) IN ?",
+		false,
+		[]string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif"},
+	).Order("id DESC")
 	if limit > 0 {
 		tx = tx.Limit(limit)
 	}

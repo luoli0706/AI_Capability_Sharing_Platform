@@ -370,8 +370,14 @@ func (m *mockDEKBRepo) FindDocumentByFilePath(filePath string) (*model.KBDocumen
 func (m *mockDEKBRepo) UpdateStorageSyncState(docID uint64, tier, ossKey string, syncedAt, lastAccessedAt *time.Time) error {
 	return nil
 }
+func (m *mockDEKBRepo) UpdateObfMediaKey(docID uint64, obfMediaKey string) error {
+	return nil
+}
 func (m *mockDEKBRepo) TouchLastAccessed(docID uint64, accessedAt time.Time) error { return nil }
 func (m *mockDEKBRepo) ListUnsyncedLocalDocs(limit int) ([]model.KBDocument, error) {
+	return nil, nil
+}
+func (m *mockDEKBRepo) ListImageDocsMissingObfMedia(limit int) ([]model.KBDocument, error) {
 	return nil, nil
 }
 func (m *mockDEKBRepo) ListEvictableSyncedDocs(cutoff time.Time, limit int) ([]model.KBDocument, error) {

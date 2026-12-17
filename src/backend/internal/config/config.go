@@ -16,6 +16,7 @@ type Config struct {
 	JWT      JWTConfig      `mapstructure:"jwt"`
 	Storage  StorageConfig  `mapstructure:"storage"`
 	OSS      OSSConfig      `mapstructure:"oss"`
+	ESAMedia ESAMediaConfig `mapstructure:"esa_media"`
 	SevenO   SevenOConfig   `mapstructure:"seveno"`
 	Email    EmailConfig    `mapstructure:"email"`
 	CORS     CORSConfig     `mapstructure:"cors"`
@@ -49,6 +50,13 @@ type OSSConfig struct {
 	Endpoint        string `mapstructure:"endpoint"`
 	RetentionHours  int    `mapstructure:"retention_hours"`
 	MaxLocalMB      int64  `mapstructure:"max_local_mb"`
+}
+
+type ESAMediaConfig struct {
+	BaseURL        string `mapstructure:"base_url"`
+	AuthPrivateKey string `mapstructure:"auth_private_key"`
+	AuthParamName  string `mapstructure:"auth_param_name"`
+	ObjectPrefix   string `mapstructure:"object_prefix"`
 }
 
 type EmailConfig struct {
@@ -203,6 +211,32 @@ func loadFrom(path, dotEnvPath string) (*Config, error) {
 	}
 	if cfg.OSS.MaxLocalMB <= 0 {
 		cfg.OSS.MaxLocalMB = 8192
+	}
+
+	if esaBaseURL := getEnvValue(dotEnv, "ESA_MEDIA_BASE_URL"); esaBaseURL != "" {
+		cfg.ESAMedia.BaseURL = esaBaseURL
+	}
+	cfg.ESAMedia.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.ESAMedia.BaseURL), "/")
+
+	if esaKey := getEnvValue(dotEnv, "ESA_URL_AUTH_KEY"); esaKey != "" {
+		cfg.ESAMedia.AuthPrivateKey = esaKey
+	}
+	cfg.ESAMedia.AuthPrivateKey = strings.TrimSpace(cfg.ESAMedia.AuthPrivateKey)
+
+	if esaParam := getEnvValue(dotEnv, "ESA_URL_AUTH_PARAM"); esaParam != "" {
+		cfg.ESAMedia.AuthParamName = esaParam
+	}
+	cfg.ESAMedia.AuthParamName = strings.TrimSpace(cfg.ESAMedia.AuthParamName)
+	if cfg.ESAMedia.AuthParamName == "" {
+		cfg.ESAMedia.AuthParamName = "auth_key"
+	}
+
+	if esaPrefix := getEnvValue(dotEnv, "ESA_MEDIA_OBJECT_PREFIX"); esaPrefix != "" {
+		cfg.ESAMedia.ObjectPrefix = esaPrefix
+	}
+	cfg.ESAMedia.ObjectPrefix = strings.Trim(strings.TrimSpace(cfg.ESAMedia.ObjectPrefix), "/")
+	if cfg.ESAMedia.ObjectPrefix == "" {
+		cfg.ESAMedia.ObjectPrefix = "media-obf"
 	}
 
 	return &cfg, nil

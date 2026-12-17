@@ -97,6 +97,7 @@ type KBDocument struct {
 	ChunkCount     int            `gorm:"type:int;not null;default:0" json:"chunk_count"`
 	StorageTier    string         `gorm:"type:varchar(16);not null;default:'local';index:idx_kb_tier_access" json:"storage_tier"`
 	OSSKey         string         `gorm:"type:varchar(512);not null;default:''" json:"-"`
+	ObfMediaKey    string         `gorm:"type:varchar(512);not null;default:''" json:"-"`
 	OSSSyncedAt    *time.Time     `gorm:"type:datetime" json:"oss_synced_at,omitempty"`
 	LastAccessedAt *time.Time     `gorm:"type:datetime;index:idx_kb_tier_access" json:"last_accessed_at,omitempty"`
 	UploaderID     uint64         `gorm:"not null" json:"uploader_id"`
@@ -144,6 +145,13 @@ type KBDocumentListResult struct {
 	Total      int64                    `json:"total"`
 	HasMore    bool                     `json:"has_more"`
 	NextOffset int                      `json:"next_offset"`
+}
+
+type KBMediaURLResponse struct {
+	Mode       string `json:"mode"`
+	URL        string `json:"url,omitempty"`
+	Obfuscated bool   `json:"obfuscated,omitempty"`
+	ExpiresIn  int    `json:"expires_in,omitempty"`
 }
 
 type KBChunk struct {

@@ -145,12 +145,48 @@ export async function getDocumentContent(
   return res
 }
 
+export interface KbMediaURLResponse {
+  mode: 'esa_obf' | 'fallback'
+  url?: string
+  obfuscated?: boolean
+  expires_in?: number
+}
+
+const ACCELERATABLE_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.avif']
+
+function isAcceleratableImageFile(fileName?: string): boolean {
+  const lower = (fileName || '').trim().toLowerCase()
+  return ACCELERATABLE_IMAGE_EXTS.some((ext) => lower.endsWith(ext))
+}
+
 export async function getDocumentRawBlob(
   kbId: number,
   docId: number,
   fileName?: string,
   refDomainId?: number
 ): Promise<Blob> {
+  if (isAcceleratableImageFile(fileName)) {
+    try {
+      const media = await apiGet<KbMediaURLResponse>(`/kb/${kbId}/documents/${docId}/media-url`, {
+        params: withRefDomainId(undefined, refDomainId)
+      })
+      if (media?.mode === 'esa_obf' && media.url) {
+        const resp = await fetch(media.url, {
+          method: 'GET',
+          mode: 'cors',
+          credentials: 'omit'
+        })
+        if (resp.ok) {
+          const rawBytes = new Uint8Array(await resp.arrayBuffer())
+          const plainBytes = media.obfuscated !== false ? deobfuscateBytes(rawBytes) : rawBytes
+          return new Blob([plainBytes as Uint8Array<ArrayBuffer>], { type: inferMimeType(fileName) })
+        }
+      }
+    } catch {
+      // Fallback to ECS /raw?obf=1 seamlessly on any ESA/CORS/network error
+    }
+  }
+
   const res = await request.get<ArrayBuffer>(`/kb/${kbId}/documents/${docId}/raw`, {
     params: withRefDomainId({ obf: '1' }, refDomainId),
     responseType: 'arraybuffer'
