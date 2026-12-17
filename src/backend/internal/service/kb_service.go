@@ -188,6 +188,7 @@ type KBService interface {
 	SetStorageTierService(tierSvc *StorageTierService)
 	SetFallbackStorageSecret(secret string)
 	SetESAMediaConfig(cfg config.ESAMediaConfig)
+	SetESAHealthMonitor(mon *ESAHealthMonitor)
 	ReadAndDecryptFile(filePath string) ([]byte, error)
 }
 
@@ -203,6 +204,7 @@ type kbService struct {
 	userRepo        repository.UserRepository
 	tierSvc               *StorageTierService
 	esaMedia              config.ESAMediaConfig
+	esaMonitor            *ESAHealthMonitor
 	uploadDir             string
 	storageSecret         string
 	fallbackStorageSecret string
@@ -242,6 +244,10 @@ func (s *kbService) SetESAMediaConfig(cfg config.ESAMediaConfig) {
 		cfg.ObjectPrefix = "media-obf"
 	}
 	s.esaMedia = cfg
+}
+
+func (s *kbService) SetESAHealthMonitor(mon *ESAHealthMonitor) {
+	s.esaMonitor = mon
 }
 
 func (s *kbService) ReadAndDecryptFile(filePath string) ([]byte, error) {
@@ -1103,6 +1109,9 @@ func (s *kbService) GetDocumentMediaURL(userID uint64, isSuperAdmin bool, kbID, 
 		ext = filepath.Ext(doc.FileName)
 	}
 	if s.esaMedia.BaseURL == "" || !esamedia.IsAcceleratableImageExt(ext) {
+		return &model.KBMediaURLResponse{Mode: "fallback"}, nil
+	}
+	if s.esaMonitor != nil && !s.esaMonitor.IsAvailable() {
 		return &model.KBMediaURLResponse{Mode: "fallback"}, nil
 	}
 

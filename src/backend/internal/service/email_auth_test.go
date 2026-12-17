@@ -264,6 +264,7 @@ type stubMailer struct {
 	mu       sync.Mutex
 	sent     []struct{ Email, Purpose, Code string }
 	notices  []struct{ Email, Username string }
+	alerts   []struct{ Email, Subject, Body string }
 	failNext bool
 }
 
@@ -284,6 +285,16 @@ func (s *stubMailer) SendPasswordResetNotice(_ context.Context, toEmail, usernam
 		return errors.New("smtp error")
 	}
 	s.notices = append(s.notices, struct{ Email, Username string }{toEmail, username})
+	return nil
+}
+
+func (s *stubMailer) SendSystemAlert(_ context.Context, toEmail, subject, bodyText string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failNext {
+		return errors.New("smtp error")
+	}
+	s.alerts = append(s.alerts, struct{ Email, Subject, Body string }{toEmail, subject, bodyText})
 	return nil
 }
 

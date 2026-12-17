@@ -161,6 +161,15 @@ func main() {
 	} else {
 		logger.Info("OSS AK/SK not configured; tiered storage disabled (local-only mode)")
 	}
+	if cfg.ESAMedia.BaseURL != "" {
+		esaMonitor := service.NewESAHealthMonitor(cfg.ESAMedia, emailSvc, logger)
+		kbSvc.SetESAHealthMonitor(esaMonitor)
+		esaMonitor.Start(tierCtx)
+		logger.Info("ESA health monitor started",
+			zap.String("base_url", cfg.ESAMedia.BaseURL),
+			zap.String("alert_email", cfg.ESAMedia.AlertEmail),
+		)
+	}
 	govSvc := service.NewGovernanceService(govRepo, assetRepo, domainRepo, orgRepo)
 	keySvc := service.NewAPIKeyService(keyRepo)
 	invokeSvc := service.NewInvokeService(assetRepo, domainRepo, govRepo, kbRepo, logRepo, orgRepo)

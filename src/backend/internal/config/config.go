@@ -57,6 +57,7 @@ type ESAMediaConfig struct {
 	AuthPrivateKey string `mapstructure:"auth_private_key"`
 	AuthParamName  string `mapstructure:"auth_param_name"`
 	ObjectPrefix   string `mapstructure:"object_prefix"`
+	AlertEmail     string `mapstructure:"alert_email"`
 }
 
 type EmailConfig struct {
@@ -237,6 +238,14 @@ func loadFrom(path, dotEnvPath string) (*Config, error) {
 	cfg.ESAMedia.ObjectPrefix = strings.Trim(strings.TrimSpace(cfg.ESAMedia.ObjectPrefix), "/")
 	if cfg.ESAMedia.ObjectPrefix == "" {
 		cfg.ESAMedia.ObjectPrefix = "media-obf"
+	}
+
+	if alertEmail := getEnvValue(dotEnv, "ESA_ALERT_EMAIL"); alertEmail != "" {
+		cfg.ESAMedia.AlertEmail = alertEmail
+	}
+	cfg.ESAMedia.AlertEmail = strings.TrimSpace(cfg.ESAMedia.AlertEmail)
+	if cfg.ESAMedia.AlertEmail == "" {
+		cfg.ESAMedia.AlertEmail = "luoli6710@gmail.com"
 	}
 
 	return &cfg, nil

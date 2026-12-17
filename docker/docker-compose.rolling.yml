@@ -30,6 +30,7 @@ services:
       ESA_URL_AUTH_KEY: ${ESA_URL_AUTH_KEY:-}
       ESA_URL_AUTH_PARAM: ${ESA_URL_AUTH_PARAM:-auth_key}
       ESA_MEDIA_OBJECT_PREFIX: ${ESA_MEDIA_OBJECT_PREFIX:-media-obf}
+      ESA_ALERT_EMAIL: ${ESA_ALERT_EMAIL:-luoli6710@gmail.com}
       SEVENO_BIN_PATH: /app/releases/seventhcv-7o-linux
       SEVENO_RELEASE_DIR: /app/releases
     volumes:

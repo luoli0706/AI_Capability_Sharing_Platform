@@ -66,6 +66,7 @@ var disposableDomains = []string{
 type Mailer interface {
 	SendVerificationCode(ctx context.Context, toEmail, purpose, code string) error
 	SendPasswordResetNotice(ctx context.Context, toEmail, username string) error
+	SendSystemAlert(ctx context.Context, toEmail, subject, bodyText string) error
 }
 
 // AliyunDirectMailer sends emails via Alibaba Cloud DirectMail SingleSendMail API.
@@ -147,6 +148,46 @@ func (m *AliyunDirectMailer) SendPasswordResetNotice(_ context.Context, toEmail,
 		return fmt.Errorf("aliyun SingleSendMail failed: %w", err)
 	}
 	return nil
+}
+
+// SendSystemAlert sends an operational alert email (such as ESA fallback/recovery notices).
+func (m *AliyunDirectMailer) SendSystemAlert(_ context.Context, toEmail, subject, bodyText string) error {
+	if m == nil || m.client == nil {
+		return errors.New("aliyun directmail client is not initialized")
+	}
+
+	safeSubject := strings.TrimSpace(subject)
+	if safeSubject == "" {
+		safeSubject = "【AI能力共享平台】系统运维告警"
+	}
+	htmlBody := buildSystemAlertHTML(safeSubject, bodyText)
+
+	req := &dmclient.SingleSendMailRequest{
+		AccountName:    tea.String(m.accountName),
+		AddressType:    tea.Int32(1),
+		ReplyToAddress: tea.Bool(false),
+		ToAddress:      tea.String(toEmail),
+		Subject:        tea.String(safeSubject),
+		HtmlBody:       tea.String(htmlBody),
+	}
+
+	if _, err := m.client.SingleSendMail(req); err != nil {
+		return fmt.Errorf("aliyun SingleSendMail failed: %w", err)
+	}
+	return nil
+}
+
+func buildSystemAlertHTML(subject, bodyText string) string {
+	safeSubject := html.EscapeString(subject)
+	safeBody := strings.ReplaceAll(html.EscapeString(strings.TrimSpace(bodyText)), "\n", "<br>")
+	return fmt.Sprintf(
+		`<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:580px;margin:0 auto;padding:24px;border:1px solid #fecaca;border-radius:10px;color:#111827;">`+
+			`<h2 style="margin:0 0 12px;font-size:18px;color:#b91c1c;">%s</h2>`+
+			`<div style="margin:12px 0;padding:14px 16px;background:#fef2f2;border-radius:8px;font-size:14px;line-height:1.7;color:#1f2937;">%s</div>`+
+			`<p style="margin:0;font-size:12px;color:#9ca3af;">此邮件由 ASCP 服务端自动健康检查任务触发，请勿直接回复。</p>`+
+			`</div>`,
+		safeSubject, safeBody,
+	)
 }
 
 func buildSubjectAndAction(purpose string) (string, string) {

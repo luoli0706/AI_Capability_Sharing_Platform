@@ -385,6 +385,9 @@ func (m *mockHandlerEmailService) SendPasswordResetNotice(ctx context.Context, t
 	m.noticesSent++
 	return nil
 }
+func (m *mockHandlerEmailService) SendSystemAlert(ctx context.Context, toEmail, subject, bodyText string) error {
+	return nil
+}
 func (m *mockHandlerEmailService) VerifyCode(rawEmail, purpose, code string) error {
 	if code != "123456" {
 		return service.NewBadRequest("invalid code")

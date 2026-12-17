@@ -27,6 +27,7 @@ type EmailService interface {
 	SendBindEmailCode(ctx context.Context, userID uint64, rawEmail, clientIP string) error
 	SendResetPasswordCode(ctx context.Context, account, clientIP string) (string, error)
 	SendPasswordResetNotice(ctx context.Context, toEmail, username string) error
+	SendSystemAlert(ctx context.Context, toEmail, subject, bodyText string) error
 	VerifyCode(rawEmail, purpose, code string) error
 }
 
@@ -122,6 +123,31 @@ func (s *emailService) SendPasswordResetNotice(ctx context.Context, toEmail, use
 
 	if err := s.mailer.SendPasswordResetNotice(ctx, normalized, username); err != nil {
 		_ = s.emailRepo.ReleaseDailyQuota(bizDate, model.EmailPurposeResetPassword)
+		return err
+	}
+	return nil
+}
+
+func (s *emailService) SendSystemAlert(ctx context.Context, toEmail, subject, bodyText string) error {
+	if s.mailer == nil {
+		return &AppError{HTTPStatus: 503, Code: 50301, Message: "邮件服务未配置，请联系管理员"}
+	}
+	normalized, err := mailer.NormalizeAndValidateEmail(toEmail)
+	if err != nil {
+		return err
+	}
+
+	bizDate := s.nowFn().In(s.loc).Format("2006-01-02")
+	acquired, _, err := s.emailRepo.TryAcquireDailyQuotaWithGlobal(bizDate, "system_alert", 0, DailyQuotaGlobalTotal)
+	if err != nil {
+		return err
+	}
+	if !acquired {
+		return &AppError{HTTPStatus: 429, Code: 42901, Message: "今日邮件发送额度已耗尽"}
+	}
+
+	if err := s.mailer.SendSystemAlert(ctx, normalized, subject, bodyText); err != nil {
+		_ = s.emailRepo.ReleaseDailyQuota(bizDate, "system_alert")
 		return err
 	}
 	return nil
